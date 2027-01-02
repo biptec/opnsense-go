@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	clientMaxBackoff     = 30
-	clientMinBackoff     = 1
+	clientMaxBackoff     = 30 * time.Second
+	clientMinBackoff     = time.Second
 	clientMaxRetries     = 4
 	clientRequestTimeout = 120
 )
@@ -29,6 +29,7 @@ const (
 var clientMutexKey = "OPNSENSE"
 
 type Client struct {
+	beforeWrite    func(context.Context) error
 	inventory      inventoryCache
 	client         *retryablehttp.Client
 	opts           Options
@@ -52,6 +53,7 @@ type Options struct {
 
 func NewClient(options Options) *Client {
 	httpClient := retryablehttp.NewClient()
+	httpClient.ErrorHandler = exhaustedRetries
 	// Keep the client silent by default. Callers may supply a logger, but
 	// request and response bodies are never logged because OPNsense payloads
 	// frequently contain API keys, private keys and other credentials.
@@ -93,6 +95,38 @@ func NewClient(options Options) *Client {
 	}
 
 	return client
+}
+
+// exhaustedRetries reports the last status without logging response data.
+func exhaustedRetries(resp *http.Response, err error, attempts int) (*http.Response, error) {
+	if resp != nil {
+		if resp.Body != nil {
+			resp.Body.Close()
+		}
+		if err == nil {
+			err = statusError(resp.StatusCode)
+		}
+	}
+	if err == nil {
+		err = errors.New("no API response")
+	}
+	return nil, fmt.Errorf("OPNsense request failed after %d attempt(s): %w", attempts, err)
+}
+
+// NewGuardedClient binds a direct API transport and requires fresh permission
+// for every non-GET request. A failed write may already have taken effect.
+func NewGuardedClient(options Options, transport *http.Transport, beforeWrite func(context.Context) error) (*Client, error) {
+	if transport == nil || beforeWrite == nil || options.AllowInsecure || !strings.HasPrefix(options.Uri, "https://") {
+		return nil, errors.New("guarded requests require HTTPS, a transport and a write guard")
+	}
+	if transport.Proxy != nil || (transport.TLSClientConfig != nil && transport.TLSClientConfig.InsecureSkipVerify) {
+		return nil, errors.New("guarded requests require direct, verified TLS")
+	}
+	c := NewClient(options)
+	c.client.HTTPClient.Transport = transport
+	c.client.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.beforeWrite = beforeWrite
+	return c, nil
 }
 
 // Requests
@@ -145,7 +179,21 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, body an
 	}
 
 	// Do request
-	res, err := c.client.Do(req)
+	var res *http.Response
+	if c.beforeWrite != nil && method != http.MethodGet {
+		if err := c.beforeWrite(requestCtx); err != nil {
+			return fmt.Errorf("write blocked: %w", err)
+		}
+		// Do not replay ambiguous POSTs or follow redirects to a new node.
+		// retryablehttp normally opens the request body inside Do.
+		req.Body, err = req.GetBody()
+		if err != nil {
+			return err
+		}
+		res, err = c.client.HTTPClient.Do(req.Request)
+	} else {
+		res, err = c.client.Do(req)
+	}
 	if err != nil {
 		return err
 	}
