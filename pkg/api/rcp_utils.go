@@ -16,6 +16,10 @@ func Call[R any](c *Client, ctx context.Context, rcpOpts RPCOpts, result *R) (*R
 	}
 	defer GlobalMutexKV.Unlock(clientMutexKey, ctx)
 
+	if rcpOpts.Endpoint.Method != "GET" {
+		c.invalidateInventory()
+		defer c.invalidateInventory()
+	}
 	// Get generic data
 	var reqData json.RawMessage
 

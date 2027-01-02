@@ -55,6 +55,14 @@ Running `make all` invokes `go generate` in each `pkg/<service>/` directory (via
 
 The CI `make-generate-check` workflow fails PRs if committed generated files are out of sync with schemas.
 
+### Firewall refresh
+
+Use the handwritten `GetFilterForRefresh` only for state refresh. It shares concurrent
+`getRules` calls per API client and validates the server revision on subsequent reads.
+Writes invalidate the inventory. Keep `GetFilter` for direct reads and reattachment.
+The deterministic inventory tests live in `pkg/api` because `pkg/firewall` skips
+its integration suite without credentials.
+
 ### Mutex on writes
 
 All mutating operations (Add, Update, Delete) acquire a global mutex (`GlobalMutexKV` with key `"OPNSENSE"`) before writing. This prevents concurrent writes from interleaving with the mandatory service reconfigure that follows every mutation.

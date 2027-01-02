@@ -29,6 +29,7 @@ const (
 var clientMutexKey = "OPNSENSE"
 
 type Client struct {
+	inventory      inventoryCache
 	client         *retryablehttp.Client
 	opts           Options
 	requestTimeout time.Duration
@@ -156,7 +157,7 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, body an
 
 	// Check for 200
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("status code non-200; status code %d", res.StatusCode)
+		return statusError(res.StatusCode)
 	}
 
 	// Unmarshal resp JSON data to struct
@@ -188,6 +189,8 @@ func (c *Client) ReconfigureServiceWithBody(ctx context.Context, endpoint Endpoi
 		return nil
 	}
 
+	c.invalidateInventory()
+	defer c.invalidateInventory()
 	// Send reconfigure request to OPNsense
 	respJson := &struct {
 		Status string `json:"status,omitempty"`
