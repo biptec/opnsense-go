@@ -42,6 +42,8 @@ func set[K any](c *Client, ctx context.Context, opts ReqOpts, resource *K, endpo
 		return "", err
 	}
 	defer GlobalMutexKV.Unlock(clientMutexKey, ctx)
+	c.invalidateInventory()
+	defer c.invalidateInventory()
 
 	// Wrap resource
 	wrapped := resourceWrap(opts.Monad, resource)
@@ -174,6 +176,8 @@ func Delete(c *Client, ctx context.Context, opts ReqOpts, id string) error {
 		return err
 	}
 	defer GlobalMutexKV.Unlock(clientMutexKey, ctx)
+	c.invalidateInventory()
+	defer c.invalidateInventory()
 
 	respJson := &deleteResp{}
 	endpoint := opts.Delete.WithPathSegment(id)
